@@ -175,13 +175,17 @@ public final class ClientEffects implements IResourceManagerReloadListener {
     }
 
     public void explosion(double x, double y, double z, float size) {
-        if (!enabled("explosion") || !Float.isFinite(size) || size <= 0) return;
+        if (!enabled("explosion") || !Float.isFinite(size) || size <= 0) {
+            if (logHits) say(String.format("explosion size=%.1f -> none, %s", size, active() ? "explosion effect off" : "effects inactive here"));
+            return;
+        }
         // Vanilla's exposure damage (Explosion.doExplosionA), so range and cover match the actual hit.
         // The client player's posY is at eye height; the server measures from the feet.
         double dx = mc.thePlayer.posX - x, dy = mc.thePlayer.boundingBox.minY - y, dz = mc.thePlayer.posZ - z;
         double reach = size * 2, distance = Math.sqrt(dx * dx + dy * dy + dz * dz) / reach;
-        if (distance >= 1) return;
-        double exposure = (1 - distance) * world.getBlockDensity(Vec3.createVectorHelper(x, y, z), mc.thePlayer.boundingBox);
+        double exposure = distance >= 1 ? 0 : (1 - distance) * world.getBlockDensity(Vec3.createVectorHelper(x, y, z), mc.thePlayer.boundingBox);
+        if (logHits) say(String.format("explosion size=%.1f distance=%.1f exposure=%.2f -> %s", size, distance * reach, exposure,
+            distance >= 1 ? "none, out of reach" : exposure <= 0 ? "none, covered" : "dust, blur, deafness"));
         if (exposure <= 0) return;
         float strength = (float) Math.min(1, ((exposure * exposure + exposure) / 2 * 7 * reach + 1) / 20);
         add("explosion", "dust", 30 * strength, 160, 0x888888);
@@ -404,8 +408,9 @@ public final class ClientEffects implements IResourceManagerReloadListener {
             hit.amount, result)));
     }
     private static String dash(String value) { return value.isEmpty() ? "-" : value; }
+    private void say(String line) { if (mc.thePlayer != null) mc.thePlayer.addChatMessage(new ChatComponentText(line)); }
 
-    /** Toggles printing every hit's damage details and the mark it got, for writing damage mark rules. */
+    /** Toggles printing every hit's damage details and the mark it got, for writing damage mark rules, and each explosion's effect. */
     public boolean toggleLog() { return logHits = !logHits; }
 
     public void preview(String name) {
