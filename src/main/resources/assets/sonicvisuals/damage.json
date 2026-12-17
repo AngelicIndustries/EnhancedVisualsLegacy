@@ -4,6 +4,7 @@
     "",
     "Rule conditions. Leave one out to match anything; a list matches any of its entries.",
     "  damage:   damage type, such as mob, player, arrow, cactus, fall, drown, onFire, lava, magic, wither, or a modded type.",
+    "  tag:      what a mod calls the hit through Enhanced Visuals' API, such as the spell that dealt it or its element.",
     "  entity:   what hit you directly: the mob in melee, the arrow or fireball for ranged attacks.",
     "  attacker: who is responsible: the mob in melee, the skeleton that shot the arrow, the witch that threw the potion.",
     "            For entity and attacker: a registered entity name (Zombie also covers subclasses such as PigZombie),",
@@ -26,7 +27,9 @@
     "resource packs can add new ones. Blood marks use the blood color and count toward persistent blood.",
     "  size: smallest and largest size as a fraction of the screen. stretch: width to height ratio. life: ticks on screen.",
     "",
-    "/evtest log prints every hit's damage type, entity, attacker, weapon and the mark it got.",
+    "Mods can also pick the marks and color of their own hits. Theirs beat a rule's, unless that rule checks the tag.",
+    "",
+    "/evtest log prints every hit's damage type, tags, entity, attacker, weapon and the mark it got.",
     "Changes apply after F3+T or /evtest reload."
   ],
   "marks": {
@@ -38,7 +41,8 @@
     "water": { "life": 80 },
     "dust": { "color": "888888", "life": 160 },
     "sand": { "life": 120 },
-    "snow": { "life": 100 }
+    "snow": { "life": 100 },
+    "spores": { "life": 160, "size": [0.1, 0.22] }
   },
   "rules": [
     { "mark": "splatter", "max": 20 },

@@ -53,5 +53,8 @@ DefaultTheme/visuals/Splat/splatter/splatter0.png
 DefaultTheme/visuals/Splat/splatter/splatter1.png
 DefaultTheme/visuals/Splat/splatter/splatter2.png
 DefaultTheme/visuals/Splat/splatter/splatter3.png
+DefaultTheme/visuals/Splat/spores/spores0.png
+DefaultTheme/visuals/Splat/spores/spores1.png
+DefaultTheme/visuals/Splat/spores/spores2.png
 DefaultTheme/visuals/Splat/water/water0.png
 DefaultTheme/visuals/Splat/water/water3.png

@@ -17,5 +17,11 @@ public final class Impulse {
     }
     public void tick() { if (remaining > 0) remaining--; }
     public float value(float partial) { return duration == 0 ? 0 : peak * Math.max(0, remaining - partial) / duration; }
+    /** Rises over the first quarter or so, then fades: for light that comes and goes rather than strikes. */
+    public float swell(float partial) {
+        if (duration == 0) return 0;
+        float left = Math.max(0, remaining - partial) / duration;
+        return peak * (float) Math.sin(Math.PI * Math.pow(left, 2.4));
+    }
     public void clear() { peak = 0; remaining = duration = 0; }
 }

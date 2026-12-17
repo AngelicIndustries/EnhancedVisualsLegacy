@@ -54,6 +54,40 @@
       "values": [
         1
       ]
+    },
+    {
+      "name": "Slip",
+      "type": "float",
+      "count": 1,
+      "values": [
+        0.0
+      ]
+    },
+    {
+      "name": "Shock",
+      "type": "float",
+      "count": 1,
+      "values": [
+        0.0
+      ]
+    },
+    {
+      "name": "ShockFrame",
+      "type": "float",
+      "count": 1,
+      "values": [
+        0.0
+      ]
+    },
+    {
+      "name": "ShockColor",
+      "type": "float",
+      "count": 3,
+      "values": [
+        0.24,
+        0.78,
+        1.0
+      ]
     }
   ]
 }

@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 import com.sonicjumper.enhancedvisuals.Base;
 import com.sonicjumper.enhancedvisuals.ConfigCore;
+import com.sonicjumper.enhancedvisuals.api.DamageStyle;
+import com.sonicjumper.enhancedvisuals.api.EnhancedVisualsAPI;
 import com.sonicjumper.enhancedvisuals.network.DamageNetwork;
 import cpw.mods.fml.client.event.ConfigChangedEvent;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
@@ -35,6 +37,10 @@ public final class ClientEffects implements IResourceManagerReloadListener {
     private final Map<String, List<ResourceLocation>> textures = new HashMap<>();
     private final EffectPipeline pipeline = new EffectPipeline();
     private final Impulse blur = new Impulse(), hit = new Impulse(), drownHit = new Impulse(), pulse = new Impulse(), ringing = new Impulse(), glare = new Impulse();
+    /** Screen effects mods give their hits through {@link DamageStyle}. */
+    private final Impulse flash = new Impulse(), warmth = new Impulse(), drain = new Impulse(), slip = new Impulse(), shock = new Impulse(), halo = new Impulse();
+    private final List<ScreenOverlay> overlays = new ArrayList<>();
+    private int warmthColor, rimColor, shockColor, haloColor;
     private final DamageMarks marks = new DamageMarks();
     private static final int FADE = 40;
     private World world;
@@ -70,6 +76,8 @@ public final class ClientEffects implements IResourceManagerReloadListener {
         particles.removeIf(p -> --p.life <= 0 || !ConfigCore.effect(p.effect).enabled);
         for (int i = 0; i < particles.size() - ConfigCore.maxParticles; i++) fade(particles.get(i));
         blur.tick(); hit.tick(); drownHit.tick(); pulse.tick(); ringing.tick(); glare.tick();
+        flash.tick(); warmth.tick(); drain.tick(); slip.tick(); shock.tick(); halo.tick();
+        overlays.removeIf(o -> { o.fade.tick(); return o.fade.value(0) <= 0; });
         if (!ConfigCore.effect("explosion").enabled) { ringing.clear(); stopRinging(); }
         if (ringing.value(0) <= 0) stopRinging();
         // Let the blast itself be heard, then close in over 0.75 s; recovery follows the ringing.
@@ -163,15 +171,49 @@ public final class ClientEffects implements IResourceManagerReloadListener {
         if (!active() || !Float.isFinite(hit.amount) || hit.amount <= 0) return;
         float amount = Math.min(40, hit.amount);
         DamageMarks.Rule rule = marks.resolve(hit);
-        if (logHits) log(hit, rule);
+        DamageStyle style = EnhancedVisualsAPI.style(hit.type, hit.tagSet(), amount);
+        // A mod picks the marks of its own hits, unless a rule written for their tags does
+        boolean styled = style != null && (rule == null || rule.tag == null);
+        DamageMarks.Mark mark = styled && style.mark != null ? (style.mark.equals("none") ? null : marks.mark(style.mark))
+            : rule == null ? null : rule.mark;
+        int color = styled && style.color != null ? style.color : rule != null && rule.color != null && mark == rule.mark ? rule.color
+            : mark == null ? 0 : mark.blood ? ConfigCore.bloodColor : mark.color;
+        if (logHits) log(hit, mark, color, style);
         if ("drown".equals(hit.type)) {
             if (enabled("drowning")) drownHit.add(Math.min(1, amount / 4) * intensity("drowning"), duration("drowning", 12));
         } else if (enabled("damage")) this.hit.add(Math.min(1, amount / 8) * intensity("damage"), duration("damage", 12));
-        if (rule == null || rule.mark == null || !enabled("damage")) return;
-        DamageMarks.Mark mark = rule.mark;
-        int color = rule.color != null ? rule.color : mark.blood ? ConfigCore.bloodColor : mark.color;
-        add("damage", mark, Math.min(rule.max, Math.max(1, amount * rule.amount)), duration("damage", mark.life), color);
+        if (!enabled("damage")) return;
+        if (style != null) effects(style);
+        if (mark == null) return;
+        float count = rule != null ? Math.min(rule.max, Math.max(1, amount * rule.amount)) : Math.min(20, Math.max(1, amount));
+        add("damage", mark, count, duration("damage", mark.life), color);
         if (mark.blood) { wounds += amount; woundMark = mark; woundColor = color; woundTick = ticks; }
+    }
+
+    /** A mod's screen effects for something that befell the player without a hit. */
+    public void show(DamageStyle style) {
+        if (!active() || !enabled("damage")) return;
+        effects(style);
+        if (style.mark != null && !style.mark.equals("none")) {
+            DamageMarks.Mark mark = marks.mark(style.mark);
+            add("damage", mark, 3, duration("damage", mark.life), style.color != null ? style.color : mark.color);
+        }
+    }
+
+    private void effects(DamageStyle style) {
+        float k = intensity("damage");
+        flash.add(style.flash * k, duration("damage", style.flashTicks));
+        if (warmth.add(style.warmth * k, duration("damage", style.warmthTicks))) warmthColor = style.warmthColor;
+        drain.add(style.drain * k, duration("damage", style.drainTicks));
+        if (slip.add(style.slip * k, duration("damage", style.slipTicks))) rimColor = style.rimColor;
+        if (shock.add(style.shock * k, duration("damage", style.shockTicks))) shockColor = style.shockColor;
+        if (style.glow > 0 && halo.add(style.glow * k, duration("damage", style.glowTicks))) haloColor = style.glowColor;
+        if (style.overlay != null) {
+            Impulse fade = new Impulse();
+            if (fade.add(style.overlayStrength * k, duration("damage", style.overlayTicks)))
+                overlays.add(new ScreenOverlay(style.overlay, style.overlayColor, fade));
+            while (overlays.size() > 4) overlays.remove(0);
+        }
     }
 
     public void explosion(double x, double y, double z, float size) {
@@ -268,8 +310,9 @@ public final class ClientEffects implements IResourceManagerReloadListener {
         if (!active() || (!ConfigCore.inMenus && mc.currentScreen != null) || mc.gameSettings.hideGUI) return;
         if (mc.isGamePaused()) partial = 0;
         float radius = ConfigCore.blurEnabled ? Math.max(blur.value(partial), drowning * 0.5F) * ConfigCore.maxBlur : 0;
-        if (!failed && (radius > 0.01F || saturation < 0.999F) && OpenGlHelper.shadersSupported && OpenGlHelper.isFramebufferEnabled()) {
-            try { pipeline.render(radius, saturation); }
+        float grey = saturation * (1 - drain.value(partial)), shift = slip.value(partial) * 0.005F, jolt = shock.value(partial);
+        if (!failed && (radius > 0.01F || grey < 0.999F || shift > 0.00001F || jolt > 0.001F) && OpenGlHelper.shadersSupported && OpenGlHelper.isFramebufferEnabled()) {
+            try { pipeline.render(radius, grey, shift, jolt, ticks, shockColor); }
             catch (Exception e) { failed = true; pipeline.close(); Base.log.error("Post-processing failed; overlays remain available. Reload resources to retry.", e); }
         }
         ScaledResolution resolution = new ScaledResolution(mc, mc.displayWidth, mc.displayHeight);
@@ -299,6 +342,11 @@ public final class ClientEffects implements IResourceManagerReloadListener {
                     }
                 } finally { GL11.glPopMatrix(); }
             }
+            for (ScreenOverlay o : overlays) {
+                mc.getTextureManager().bindTexture(o.texture); color(o.color, o.fade.value(partial)); quad(0, 0, width, height);
+            }
+            if (slip.value(partial) > 0) rim(width, height, rimColor, slip.value(partial));
+            if (halo.swell(partial) > 0) halo(width, height, haloColor, halo.swell(partial));
             overlay("damaged", Math.max(enabled("damage") ? hit.value(partial) : 0, enabled("drowning") ? drownHit.value(partial) : 0), width, height);
             overlay("lowhealth", enabled("heartbeat") ? pulse.value(partial) : 0, width, height);
             overlay("water", enabled("underwater") ? (underwater ? 0.3F : wetness * 0.15F) * intensity("underwater") : 0, width, height);
@@ -312,6 +360,20 @@ public final class ClientEffects implements IResourceManagerReloadListener {
                 }
             }
             if (enabled("drowning") && drowning > 0.001F) blackout(width, height, drowning * intensity("drowning"));
+            float warm = warmth.value(partial) * ConfigCore.masterOpacity;
+            if (warm > 0) {
+                // Screen blending: everything brightens towards the color, nothing darkens
+                GL11.glDisable(GL11.GL_TEXTURE_2D);
+                OpenGlHelper.glBlendFunc(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_COLOR, GL11.GL_ZERO, GL11.GL_ONE);
+                GL11.glColor4f((warmthColor >> 16 & 255) / 255F * warm, (warmthColor >> 8 & 255) / 255F * warm, (warmthColor & 255) / 255F * warm, 1);
+                quad(0, 0, width, height);
+                OpenGlHelper.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+            }
+            if (flash.value(partial) > 0) {
+                GL11.glDisable(GL11.GL_TEXTURE_2D); color(0xFFFFFF, flash.value(partial) * 0.5F); quad(0, 0, width, height);
+                GL11.glEnable(GL11.GL_TEXTURE_2D);
+            }
             if (ConfigCore.eyeAdaptation && glare.value(partial) > 0) {
                 GL11.glDisable(GL11.GL_TEXTURE_2D); color(0xFFFFFF, glare.value(partial) * 0.3F); quad(0, 0, width, height);
             }
@@ -345,13 +407,67 @@ public final class ClientEffects implements IResourceManagerReloadListener {
     }
 
     private static void ring(Tessellator t, float cx, float cy, double a0, double a1, float inner, float innerAlpha, float outer, float outerAlpha) {
-        t.setColorRGBA_F(0, 0, 0, innerAlpha);
+        ring(t, cx, cy, a0, a1, inner, innerAlpha, outer, outerAlpha, 0);
+    }
+
+    private static void ring(Tessellator t, float cx, float cy, double a0, double a1, float inner, float innerAlpha, float outer, float outerAlpha,
+        int rgb) {
+        float r = (rgb >> 16 & 255) / 255F, g = (rgb >> 8 & 255) / 255F, b = (rgb & 255) / 255F;
+        t.setColorRGBA_F(r, g, b, innerAlpha);
         t.addVertex(cx + Math.cos(a0) * inner, cy + Math.sin(a0) * inner, 0);
-        t.setColorRGBA_F(0, 0, 0, outerAlpha);
+        t.setColorRGBA_F(r, g, b, outerAlpha);
         t.addVertex(cx + Math.cos(a0) * outer, cy + Math.sin(a0) * outer, 0);
         t.addVertex(cx + Math.cos(a1) * outer, cy + Math.sin(a1) * outer, 0);
-        t.setColorRGBA_F(0, 0, 0, innerAlpha);
+        t.setColorRGBA_F(r, g, b, innerAlpha);
         t.addVertex(cx + Math.cos(a1) * inner, cy + Math.sin(a1) * inner, 0);
+    }
+
+    /** Light around the screen's edges, following the screen's shape, screen-blended so that it only ever brightens. */
+    private void halo(int width, int height, int rgb, float level) {
+        float cx = width / 2F, cy = height / 2F;
+        level = MathHelper.clamp_float(level * ConfigCore.masterOpacity, 0, 1);
+        float r = (rgb >> 16 & 255) / 255F, g = (rgb >> 8 & 255) / 255F, b = (rgb & 255) / 255F;
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glShadeModel(GL11.GL_SMOOTH);
+        OpenGlHelper.glBlendFunc(GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_COLOR, GL11.GL_ZERO, GL11.GL_ONE);
+        Tessellator t = Tessellator.instance;
+        t.startDrawingQuads();
+        // Out from the middle along an ellipse that meets the corners at 1: none at 0.45, rising to all at the corners
+        float[] radii = { 0.45F, 0.6F, 0.75F, 0.9F, 1F, 1.5F }, levels = { 0, 0.2F, 0.55F, 0.9F, 1, 1 };
+        float sx = cx * (float) Math.sqrt(2), sy = cy * (float) Math.sqrt(2);
+        for (int i = 0; i < 48; i++) {
+            double a0 = Math.PI * 2 * i / 48, a1 = Math.PI * 2 * (i + 1) / 48;
+            for (int j = 0; j < radii.length - 1; j++) {
+                float in = radii[j], out = radii[j + 1], li = levels[j] * level, lo = levels[j + 1] * level;
+                t.setColorRGBA_F(r * li, g * li, b * li, 1);
+                t.addVertex(cx + Math.cos(a0) * in * sx, cy + Math.sin(a0) * in * sy, 0);
+                t.setColorRGBA_F(r * lo, g * lo, b * lo, 1);
+                t.addVertex(cx + Math.cos(a0) * out * sx, cy + Math.sin(a0) * out * sy, 0);
+                t.addVertex(cx + Math.cos(a1) * out * sx, cy + Math.sin(a1) * out * sy, 0);
+                t.setColorRGBA_F(r * li, g * li, b * li, 1);
+                t.addVertex(cx + Math.cos(a1) * in * sx, cy + Math.sin(a1) * in * sy, 0);
+            }
+        }
+        t.draw();
+        OpenGlHelper.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA, GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
+    }
+
+    /** A still rim of colored light around the screen, clear in the middle. */
+    private void rim(int width, int height, int rgb, float level) {
+        float cx = width / 2F, cy = height / 2F, reach = (float) Math.sqrt(cx * cx + cy * cy);
+        float alpha = MathHelper.clamp_float(level * ConfigCore.masterOpacity, 0, 1);
+        GL11.glDisable(GL11.GL_TEXTURE_2D);
+        GL11.glShadeModel(GL11.GL_SMOOTH);
+        Tessellator t = Tessellator.instance;
+        t.startDrawingQuads();
+        for (int i = 0; i < 48; i++) {
+            double a0 = Math.PI * 2 * i / 48, a1 = Math.PI * 2 * (i + 1) / 48;
+            ring(t, cx, cy, a0, a1, reach * 0.4F, 0, reach * 0.9F, alpha, rgb);
+            ring(t, cx, cy, a0, a1, reach * 0.9F, alpha, reach * 1.5F, alpha, rgb);
+        }
+        t.draw();
+        GL11.glEnable(GL11.GL_TEXTURE_2D);
     }
 
     private void overlay(String name, float alpha, int width, int height) {
@@ -372,6 +488,7 @@ public final class ClientEffects implements IResourceManagerReloadListener {
 
     public void reset() {
         particles.clear(); blur.clear(); hit.clear(); drownHit.clear(); pulse.clear(); ringing.clear(); glare.clear();
+        flash.clear(); warmth.clear(); drain.clear(); slip.clear(); shock.clear(); halo.clear(); overlays.clear();
         wetness = slender = deafness = drowning = drownProgress = wounds = 0; drownLoss = 2; saturation = temperature = 1; ticks = heartbeat = drownTicks = 0;
         woundMark = null;
         stopRinging(); pipeline.close();
@@ -398,14 +515,23 @@ public final class ClientEffects implements IResourceManagerReloadListener {
         if (Base.MODID.equals(event.modID)) { ConfigCore.reload(); reset(); failed = false; reloadMarks(); }
     }
 
-    private void log(DamageNetwork.Damage hit, DamageMarks.Rule rule) {
+    private void log(DamageNetwork.Damage hit, DamageMarks.Mark mark, int color, DamageStyle style) {
         List<String> flags = new ArrayList<>();
         for (int i = 0; i < DamageNetwork.FLAG_NAMES.length; i++) if (hit.has(1 << i)) flags.add(DamageNetwork.FLAG_NAMES[i]);
-        String result = rule == null || rule.mark == null ? "none" : rule.mark.name
-            + (rule.color != null ? String.format(" #%06X", rule.color) : rule.mark.blood ? " blood" : "");
-        mc.thePlayer.addChatMessage(new ChatComponentText(String.format("damage=%s %s entity=%s attacker=%s weapon=%s%s amount=%.1f -> %s",
-            hit.type, flags, dash(hit.entity), dash(hit.attacker), dash(hit.item), hit.groups.isEmpty() ? "" : " [" + hit.groups + "]",
-            hit.amount, result)));
+        StringBuilder result = new StringBuilder(mark == null ? "none" : mark.name
+            + (mark.blood && color == ConfigCore.bloodColor ? " blood" : String.format(" #%06X", color)));
+        if (style != null) {
+            if (style.flash > 0) result.append(" +flash");
+            if (style.warmth > 0) result.append(" +warmth");
+            if (style.drain > 0) result.append(" +drain");
+            if (style.slip > 0) result.append(" +slip");
+            if (style.shock > 0) result.append(" +shock");
+            if (style.glow > 0) result.append(" +glow");
+            if (style.overlay != null) result.append(" +").append(style.overlay);
+        }
+        mc.thePlayer.addChatMessage(new ChatComponentText(String.format("damage=%s %s%s entity=%s attacker=%s weapon=%s%s amount=%.1f -> %s",
+            hit.type, flags, hit.tags.isEmpty() ? "" : " tags=" + hit.tags, dash(hit.entity), dash(hit.attacker), dash(hit.item),
+            hit.groups.isEmpty() ? "" : " [" + hit.groups + "]", hit.amount, result)));
     }
     private static String dash(String value) { return value.isEmpty() ? "-" : value; }
     private void say(String line) { if (mc.thePlayer != null) mc.thePlayer.addChatMessage(new ChatComponentText(line)); }
@@ -423,6 +549,13 @@ public final class ClientEffects implements IResourceManagerReloadListener {
         else if (name.equals("splash") || name.equals("rain")) { add(name, "water", 8, 100, 0xFFFFFF); blur.add(0.6F, 40); }
         else if (name.equals("sand")) add(name, "sand", 8, 150, 0xFFFFFF);
         else if (name.equals("potion")) add(name, "Overlay/potion", 1, 80, 0x8055FF);
+    }
+
+    private static final class ScreenOverlay {
+        final ResourceLocation texture;
+        final int color;
+        final Impulse fade;
+        ScreenOverlay(ResourceLocation texture, int color, Impulse fade) { this.texture = texture; this.color = color; this.fade = fade; }
     }
 
     private static final class Particle {

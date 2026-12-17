@@ -1,10 +1,12 @@
 package com.sonicjumper.enhancedvisuals.network;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import com.sonicjumper.enhancedvisuals.Base;
+import com.sonicjumper.enhancedvisuals.api.EnhancedVisualsAPI;
 import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.eventhandler.EventPriority;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
@@ -59,11 +61,12 @@ public final class DamageNetwork {
         if (!(event.entityLiving instanceof EntityPlayerMP) || event.ammount <= 0) return;
         EntityPlayerMP player = (EntityPlayerMP) event.entityLiving;
         if (!supported(player.playerNetServerHandler.netManager)) return;
-        // The client picks the marks; send it what hit and with which item.
+        // The client picks the marks; send it what hit, with which item, and what other mods call the hit.
         Entity direct = event.source.getSourceOfDamage();
         ItemStack held = direct instanceof EntityLivingBase ? ((EntityLivingBase) direct).getHeldItem() : null;
         network.sendTo(new Damage(player.dimension, event.source.getDamageType(), event.ammount, flags(event.source),
-            entityName(direct), entityName(event.source.getEntity()), itemName(held), weaponGroups(held)), player);
+            entityName(direct), entityName(event.source.getEntity()), itemName(held), weaponGroups(held),
+            String.join(",", EnhancedVisualsAPI.tags(player, event.source))), player);
     }
 
     public static final int PROJECTILE = 1, FIRE = 2, EXPLOSION = 4, MAGIC = 8, UNBLOCKABLE = 16, ABSOLUTE = 32;
@@ -105,11 +108,16 @@ public final class DamageNetwork {
 
     public static final class Damage implements IMessage {
         public int dimension;
-        public String type, entity, attacker, item, groups;
+        /** Tags and groups are comma-separated. */
+        public String type, entity, attacker, item, groups, tags = "";
         public float amount;
         public int flags;
         public Damage() {}
         public Damage(int dimension, String type, float amount, int flags, String entity, String attacker, String item, String groups) {
+            this(dimension, type, amount, flags, entity, attacker, item, groups, "");
+        }
+        public Damage(int dimension, String type, float amount, int flags, String entity, String attacker, String item, String groups,
+            String tags) {
             this.dimension = dimension;
             this.type = type;
             this.amount = amount;
@@ -118,8 +126,14 @@ public final class DamageNetwork {
             this.attacker = attacker;
             this.item = item;
             this.groups = groups;
+            this.tags = tags;
         }
         public boolean has(int flag) { return (flags & flag) != 0; }
+        public Set<String> tagSet() {
+            Set<String> set = new java.util.LinkedHashSet<>(Arrays.asList(tags.split(",")));
+            set.remove("");
+            return set;
+        }
         @Override public void fromBytes(ByteBuf buf) {
             dimension = buf.readInt();
             type = ByteBufUtils.readUTF8String(buf);
@@ -129,6 +143,8 @@ public final class DamageNetwork {
             attacker = ByteBufUtils.readUTF8String(buf);
             item = ByteBufUtils.readUTF8String(buf);
             groups = ByteBufUtils.readUTF8String(buf);
+            // Older servers send no tags
+            tags = buf.isReadable() ? ByteBufUtils.readUTF8String(buf) : "";
         }
         @Override public void toBytes(ByteBuf buf) {
             buf.writeInt(dimension);
@@ -139,6 +155,7 @@ public final class DamageNetwork {
             ByteBufUtils.writeUTF8String(buf, attacker);
             ByteBufUtils.writeUTF8String(buf, item);
             ByteBufUtils.writeUTF8String(buf, groups);
+            ByteBufUtils.writeUTF8String(buf, tags);
         }
     }
 

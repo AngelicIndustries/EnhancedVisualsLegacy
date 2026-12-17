@@ -68,6 +68,7 @@ public final class DamageMarks {
             JsonObject json = element.getAsJsonObject();
             Rule rule = new Rule();
             rule.damage = strings(json.get("damage"));
+            rule.tag = strings(json.get("tag"));
             rule.entity = strings(json.get("entity"));
             rule.attacker = strings(json.get("attacker"));
             rule.weapon = strings(json.get("weapon"));
@@ -95,7 +96,7 @@ public final class DamageMarks {
     /** The most specific rule matching this hit, or null when none does. */
     public Rule resolve(DamageNetwork.Damage hit) {
         Class<?> entity = entityClass(hit.entity), attacker = entityClass(hit.attacker);
-        Set<String> groups = new HashSet<>(Arrays.asList(hit.groups.split(",")));
+        Set<String> groups = new HashSet<>(Arrays.asList(hit.groups.split(","))), tags = hit.tagSet();
         groups.remove("");
         Rule best = null;
         int bestScore = -1;
@@ -105,6 +106,10 @@ public final class DamageMarks {
             if ((hit.flags & rule.flagMask) != rule.flagValues) continue;
             if (rule.damage != null) {
                 if (!rule.damage.contains(hit.type)) continue;
+                conditions++; score += 3;
+            }
+            if (rule.tag != null) {
+                if (Collections.disjoint(rule.tag, tags)) continue;
                 conditions++; score += 3;
             }
             if (rule.entity != null) {
@@ -193,7 +198,7 @@ public final class DamageMarks {
     }
 
     public static final class Rule {
-        List<String> damage, entity, attacker, weapon;
+        List<String> damage, tag, entity, attacker, weapon;
         int flagMask, flagValues;
         public Mark mark;
         public Integer color;

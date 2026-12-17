@@ -21,7 +21,8 @@ final class EffectPipeline {
     private Shader finish;
     private int width, height, scale;
 
-    void render(float radius, float saturation) throws JsonException {
+    /** Slip: how far red and blue part sideways, as a fraction of the width. Shock: an electric jolt, from 0 to 1. */
+    void render(float radius, float saturation, float slip, float shock, int frame, int shockColor) throws JsonException {
         int desiredScale = 1;
         Minecraft mc = Minecraft.getMinecraft();
         Framebuffer current = mc.getFramebuffer();
@@ -50,6 +51,11 @@ final class EffectPipeline {
             current.setFramebufferFilter(GL11.GL_LINEAR);
             for (Shader blur : blurs) blur.getShaderManager().func_147991_a("Radius").func_148090_a(radius / scale);
             finish.getShaderManager().func_147991_a("Saturation").func_148090_a(saturation);
+            finish.getShaderManager().func_147991_a("Slip").func_148090_a(slip);
+            finish.getShaderManager().func_147991_a("Shock").func_148090_a(shock);
+            finish.getShaderManager().func_147991_a("ShockFrame").func_148090_a(frame % 1000);
+            finish.getShaderManager().func_147991_a("ShockColor")
+                .func_148095_a((shockColor >> 16 & 255) / 255F, (shockColor >> 8 & 255) / 255F, (shockColor & 255) / 255F);
             for (Shader pass : passes) pass.loadShader(0);
             // Never clear the shared depth buffer: only our owned targets are shader outputs.
             current.bindFramebuffer(true);
